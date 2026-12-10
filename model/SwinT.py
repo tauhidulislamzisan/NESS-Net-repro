@@ -9,7 +9,7 @@ import numpy as np
 import torch.nn.functional as F
 import math
 import os
-import onnx
+# import onnx  # [repro] unused and missing from requirements.txt
 
 SEED = 42
 torch.manual_seed(SEED)   

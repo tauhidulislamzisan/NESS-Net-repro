@@ -4,7 +4,7 @@ from datetime import datetime
 import numpy as np
 import random
 from collections import OrderedDict
-os.environ["CUDA_VISIBLE_DEVICES"] = '2,4'
+# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=2,4 (authors' server); set it in the shell if needed
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -49,8 +49,11 @@ parser.add_argument('--mom_coef', type=float, default=0.999, help='momentum coef
 parser.add_argument('--data_dir', default='./dataset', help='path where to save training data')
 parser.add_argument('--output_dir', default='./checkpoints', help='path where to save trained models')
 parser.add_argument('--vis_dir', default='./vis', help='path where to save visualizations, empty for no saving')
-parser.add_argument('--general_model', default='./checkpoints/NESS_general_30.pth', help='path where to save warm-up model')
+parser.add_argument('--general_model', default='./checkpoints/NESS_general_35.pth', help='path where to save warm-up model')
 parser.add_argument('--gpu_id', default='all', help='gpus used to train')
+parser.add_argument('--refine_epoch', type=int, default=30, help='[repro] refinement-stage epochs (paper: 30)')
+parser.add_argument('--num_workers', type=int, default=12, help='[repro] DataLoader workers (upstream hard-coded 12); use about the number of CPU cores')
+parser.add_argument('--resume', default='', help='[repro] path to a *_last.pth checkpoint to continue an interrupted run')
 parser.add_argument('--load', type=str, default='swin_base_patch4_window12_384_22k.pth', help='pth used to train')
 
 opt = parser.parse_args()
@@ -59,7 +62,9 @@ opt = parser.parse_args()
 CE = torch.nn.BCELoss()
 smooth_loss = smooth_loss.smoothness_loss(size_average=True)
 SSIM = ssim_loss.SSIM()
-device = torch.device("cuda:0")
+device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
+GPU_IDS = list(range(torch.cuda.device_count()))  # [repro] was [0, 1]
+print("GPUs used:", GPU_IDS)
 
 def structure_loss(pred, mask, weight=None):
     def generate_smoothed_gt(gts):
@@ -249,18 +254,18 @@ def main():
         if (opt.load is not None):
             model.load_pre(opt.load)
             print('load model from ', opt.load)
-        model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
+        model = nn.DataParallel(model, device_ids=GPU_IDS).to(device)
         teacher_model = None
     else:
         model = NESS_Net(channel=32, general_stage=False)
-        model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
-        model.load_state_dict(torch.load(opt.general_model))
+        model = nn.DataParallel(model, device_ids=GPU_IDS).to(device)
+        model.load_state_dict(torch.load(opt.general_model, map_location=device))
         teacher_model = NESS_Net(channel=32)
         
         if opt.keep_teacher:
-            teacher_model = nn.DataParallel(teacher_model, device_ids=[0, 1])
-            teacher_model = teacher_model.cuda(device=torch.device("cuda:0"))
-            teacher_model.load_state_dict(torch.load(opt.general_model))
+            teacher_model = nn.DataParallel(teacher_model, device_ids=GPU_IDS)
+            teacher_model = teacher_model.to(device)
+            teacher_model.load_state_dict(torch.load(opt.general_model, map_location=device))
             for teacher_param in teacher_model.parameters():
                 teacher_param.detach_()
 
@@ -273,7 +278,7 @@ def main():
             os.path.join(opt.data_dir, 'train_data', 'gt'), os.path.join(opt.data_dir, 'train_data', 'mask'),
             os.path.join(opt.data_dir, 'train_data', 'gray'), os.path.join(opt.data_dir, 'train_data', 'rgb-lab'),
             os.path.join(opt.data_dir, 'train_data', 'depth-lab'), batchsize=opt.batchsize, 
-            trainsize=opt.trainsize, general_stage=opt.general_stage
+            trainsize=opt.trainsize, general_stage=opt.general_stage, num_workers=opt.num_workers
         )
     else:
         train_loader = get_loader(
@@ -281,21 +286,38 @@ def main():
             os.path.join(opt.data_dir, 'train_data', 'gt_refinement'), os.path.join(opt.data_dir, 'train_data', 'mask'),
             os.path.join(opt.data_dir, 'train_data', 'gray'), os.path.join(opt.data_dir, 'train_data', 'rgb-lab'),
             os.path.join(opt.data_dir, 'train_data', 'depth-lab'), batchsize=opt.batchsize, 
-            trainsize=opt.trainsize, general_stage=opt.general_stage
+            trainsize=opt.trainsize, general_stage=opt.general_stage, num_workers=opt.num_workers
         )
-        opt.epoch = 30
+        opt.epoch = opt.refine_epoch  # [repro] was hard-coded 30 (paper value, still the default)
         
     if not opt.general_stage and not opt.keep_teacher:
-        teacher_model = nn.DataParallel(teacher_model, device_ids=[0, 1])
-        teacher_model = teacher_model.cuda(device=torch.device("cuda:0"))
+        teacher_model = nn.DataParallel(teacher_model, device_ids=GPU_IDS)
+        teacher_model = teacher_model.to(device)
         
-    for epoch in range(1, opt.epoch + 1):
+    # [repro] resume support: cloud GPU sessions (Kaggle/Colab/AutoDL) can stop mid-run
+    start_epoch = 1
+    if opt.resume:
+        ckpt = torch.load(opt.resume, map_location=device)
+        model.load_state_dict(ckpt['model'])
+        optimizer.load_state_dict(ckpt['optimizer'])
+        if teacher_model is not None and ckpt.get('teacher') is not None:
+            teacher_model.load_state_dict(ckpt['teacher'])
+        start_epoch = ckpt['epoch'] + 1
+        print('resumed from {} (finished epoch {})'.format(opt.resume, ckpt['epoch']))
+    last_path = os.path.join(opt.output_dir, 'NESS_{}_last.pth'.format('general' if opt.general_stage else 'refinement'))
+
+    for epoch in range(start_epoch, opt.epoch + 1):
         adjust_lr(optimizer, opt.lr, epoch, opt.decay_rate, opt.decay_epoch)
         if not opt.keep_teacher and teacher_model is not None:
-            teacher_model.load_state_dict(torch.load(opt.general_model))
+            teacher_model.load_state_dict(torch.load(opt.general_model, map_location=device))
             for teacher_param in teacher_model.parameters():
                 teacher_param.detach_()
         train(train_loader, model, teacher_model, optimizer, epoch)
+        os.makedirs(opt.output_dir, exist_ok=True)
+        torch.save({'epoch': epoch, 'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
+                    'teacher': teacher_model.state_dict() if teacher_model is not None else None},
+                   last_path + '.tmp')
+        os.replace(last_path + '.tmp', last_path)  # [repro] write-then-rename so a kill mid-save can't corrupt it
 
 
 if __name__ == '__main__':

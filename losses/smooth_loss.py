@@ -12,7 +12,7 @@ torch.cuda.manual_seed_all(SEED)
 torch.backends.cudnn.deterministic = True  
 torch.backends.cudnn.benchmark = False     
 
-device = torch.device("cuda:0")
+device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback
 def laplacian_edge(img):
     laplacian_filter = torch.Tensor([[-1, -1, -1], [-1, 8, -1], [-1, -1, -1]])
     filter = torch.reshape(laplacian_filter, [1, 1, 3, 3])

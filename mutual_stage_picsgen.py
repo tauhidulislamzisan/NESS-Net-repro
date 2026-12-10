@@ -17,13 +17,13 @@ from data import test_dataset
 
 import pydensecrf.densecrf as dcrf
 
-os.environ['CUDA_VISIBLE_DEVICES'] = '6,4'
+# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=6,4
 parser = argparse.ArgumentParser()
 parser.add_argument('--testsize', type=int, default=384, help='testing size')
 parser.add_argument('--general_stage', action='store_true', help='general stage without consistency training')
 parser.add_argument('--second_round', action='store_true', help='second-round model')
 parser.add_argument('--data_dir', default='./dataset', help='path where to save testing data')
-parser.add_argument('--model_path', default='./models/teacher_scribble_30.pth', help='path where to save trained model')
+parser.add_argument('--model_path', default='./checkpoints/NESS_general_35.pth', help='path where to save trained model')
 parser.add_argument('--save_dir', default='./dataset/train_data', help='path where to save predicted maps')
 opt = parser.parse_args()
 
@@ -35,9 +35,9 @@ torch.backends.cudnn.deterministic = True
 torch.backends.cudnn.benchmark = False     
 
 model = NESS_Net(channel=32, general_stage=opt.general_stage or opt.second_round)
-device = torch.device("cuda:0")
-model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
-model.load_state_dict(torch.load(opt.model_path))
+device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
+model = nn.DataParallel(model, device_ids=list(range(torch.cuda.device_count()))).to(device)
+model.load_state_dict(torch.load(opt.model_path, map_location=device))
 model.eval()
 
 save_path = os.path.join(opt.save_dir, 'gt_refinement')

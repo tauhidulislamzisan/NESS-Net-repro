@@ -37,13 +37,13 @@ if __name__ == "__main__":
     MODEL_NAMES.sort(key=lambda x: x[:])
     # DATA_NAMES = os.listdir(gt_root_dir)#["ReDWeb-S"]
     # DATA_NAMES.sort(key=lambda x: x[:])
-    DATA_NAMES = ["LFSD","NJU2K_Test"]
+    DATA_NAMES = sorted(os.listdir(gt_root_dir)) if os.path.isdir(gt_root_dir) else []  # [repro] was ["LFSD","NJU2K_Test"]
     parser = argparse.ArgumentParser()
     parser.add_argument('--methods', nargs='+', default=MODEL_NAMES)
     parser.add_argument('--datasets', nargs='+', default=DATA_NAMES)
     parser.add_argument('--gt_root_dir', type=str, default=gt_root_dir)
     parser.add_argument('--pred_root_dir', type=str, default=pred_root_dir)
     parser.add_argument('--save_dir', type=str, default='./')
-    parser.add_argument('--cuda', type=bool, default=True)
+    parser.add_argument('--cuda', type=int, default=int(torch.cuda.is_available()))  # [repro] type=bool made '--cuda False' mean True
     config = parser.parse_args()
     main(config)
