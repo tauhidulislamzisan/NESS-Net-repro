@@ -1,0 +1,10 @@
+dataset/
+checkpoints/
+results/
+results_general/
+pseudo_labels/
+trial/
+eval/scores_*/
+*.pth
+*.log
+__pycache__/
