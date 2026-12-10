@@ -2,7 +2,7 @@ import os
 import cv2
 import numpy as np
 
-os.environ["CUDA_VISIBLE_DEVICES"] = '2,4'
+# [repro] removed hard-coded CUDA_VISIBLE_DEVICES; set it in the shell if needed
 
 import torch
 import torch.nn as nn
@@ -10,7 +10,7 @@ import torch.nn.functional as F
 from torch.autograd import Variable
 
 
-device = torch.device("cuda:0")
+device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback
 
 fx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]).astype(np.float32)
 fy = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]]).astype(np.float32)

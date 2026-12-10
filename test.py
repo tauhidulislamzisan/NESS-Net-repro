@@ -9,7 +9,10 @@ import time
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import pydensecrf.densecrf as dcrf
+try:
+    import pydensecrf.densecrf as dcrf  # [repro] only used by commented-out CRF code
+except ImportError:
+    dcrf = None
 from model.NESS_Net import NESS_Net
 
 from data import test_dataset
@@ -21,8 +24,9 @@ torch.cuda.manual_seed_all(SEED)
 torch.backends.cudnn.deterministic = True  
 torch.backends.cudnn.benchmark = False     
 
-os.environ['CUDA_VISIBLE_DEVICES'] = '1,2'
+# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=1,2
 parser = argparse.ArgumentParser()
+parser.add_argument('--datasets', nargs='*', default=None, help='[repro] test sets; default = every folder in test_data/img')
 parser.add_argument('--testsize', type=int, default=384, help='testing size')
 parser.add_argument('--general_stage', action='store_true', help='general stage without consistency training')
 parser.add_argument('--data_dir', default='./dataset', help='path where to save testing data')
@@ -31,9 +35,9 @@ parser.add_argument('--save_dir', default='./results', help='path where to save 
 opt = parser.parse_args()
 
 model = NESS_Net(channel=32, general_stage=opt.general_stage)
-device = torch.device("cuda:0")
-model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
-model.load_state_dict(torch.load(opt.model_path))
+device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
+model = nn.DataParallel(model, device_ids=list(range(torch.cuda.device_count()))).to(device)
+model.load_state_dict(torch.load(opt.model_path, map_location=device))
 model.eval()
 
 def crf_refine(img, annos):      #use crf to refine predict pic
@@ -76,7 +80,8 @@ def crf_refine(img, annos):      #use crf to refine predict pic
     res = res.reshape(img.shape[:2])  # the same size with the input pic
     return res.astype('uint8')
 
-test_datasets = ['LFSD', 'NJU2K_Test']
+test_datasets = opt.datasets or sorted(os.listdir(os.path.join(opt.data_dir, 'test_data', 'img')))  # [repro] was ['LFSD', 'NJU2K_Test']
+print('testing on', test_datasets)
 
 for dataset in test_datasets:
     save_path = os.path.join(opt.save_dir, dataset)

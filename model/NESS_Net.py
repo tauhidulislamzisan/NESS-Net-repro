@@ -660,7 +660,13 @@ class NESS_Net(nn.Module):
         return sal_init, edge_fuse, sal_ref, edge_fuse_depth, image_edges, depth_edges
     
     def load_pre(self, pre_model):
-        self.swin_rgb.load_state_dict(torch.load(pre_model)['model'], strict=False)
+        sd = torch.load(pre_model, map_location='cpu')['model']
+        res = self.swin_rgb.load_state_dict(sd, strict=False)
+        # [repro] strict=False hides name mismatches; print them so a silent random-init backbone is visible
+        print('Swin-B pretrained: {} tensors in file, {} model keys missing, {} file keys unused'.format(
+            len(sd), len(res.missing_keys), len(res.unexpected_keys)))
+        print('  missing (first 10):', res.missing_keys[:10])
+        print('  unused  (first 10):', res.unexpected_keys[:10])
         print(f"RGB SwinTransformer loading pre_model ${pre_model}")
-        self.swin_depth.load_state_dict(torch.load(pre_model)['model'], strict=False)
+        self.swin_depth.load_state_dict(sd, strict=False)
         print(f"Depth SwinTransformer loading pre_model ${pre_model}")
