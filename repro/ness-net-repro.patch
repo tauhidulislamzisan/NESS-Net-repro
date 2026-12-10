@@ -1,0 +1,287 @@
+diff --git a/eval/main.py b/eval/main.py
+index e96d64b..042e952 100644
+--- a/eval/main.py
++++ b/eval/main.py
+@@ -37,13 +37,13 @@ if __name__ == "__main__":
+     MODEL_NAMES.sort(key=lambda x: x[:])
+     # DATA_NAMES = os.listdir(gt_root_dir)#["ReDWeb-S"]
+     # DATA_NAMES.sort(key=lambda x: x[:])
+-    DATA_NAMES = ["LFSD","NJU2K_Test"]
++    DATA_NAMES = sorted(os.listdir(gt_root_dir)) if os.path.isdir(gt_root_dir) else []  # [repro] was ["LFSD","NJU2K_Test"]
+     parser = argparse.ArgumentParser()
+     parser.add_argument('--methods', nargs='+', default=MODEL_NAMES)
+     parser.add_argument('--datasets', nargs='+', default=DATA_NAMES)
+     parser.add_argument('--gt_root_dir', type=str, default=gt_root_dir)
+     parser.add_argument('--pred_root_dir', type=str, default=pred_root_dir)
+     parser.add_argument('--save_dir', type=str, default='./')
+-    parser.add_argument('--cuda', type=bool, default=True)
++    parser.add_argument('--cuda', type=int, default=int(torch.cuda.is_available()))  # [repro] type=bool made '--cuda False' mean True
+     config = parser.parse_args()
+     main(config)
+diff --git a/losses/smooth_loss.py b/losses/smooth_loss.py
+index 9fa0008..441e991 100644
+--- a/losses/smooth_loss.py
++++ b/losses/smooth_loss.py
+@@ -12,7 +12,7 @@ torch.cuda.manual_seed_all(SEED)
+ torch.backends.cudnn.deterministic = True  
+ torch.backends.cudnn.benchmark = False     
+ 
+-device = torch.device("cuda:0")
++device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback
+ def laplacian_edge(img):
+     laplacian_filter = torch.Tensor([[-1, -1, -1], [-1, 8, -1], [-1, -1, -1]])
+     filter = torch.reshape(laplacian_filter, [1, 1, 3, 3])
+diff --git a/model/NESS_Net.py b/model/NESS_Net.py
+index 5f79598..69de05d 100644
+--- a/model/NESS_Net.py
++++ b/model/NESS_Net.py
+@@ -660,7 +660,13 @@ class NESS_Net(nn.Module):
+         return sal_init, edge_fuse, sal_ref, edge_fuse_depth, image_edges, depth_edges
+     
+     def load_pre(self, pre_model):
+-        self.swin_rgb.load_state_dict(torch.load(pre_model)['model'], strict=False)
++        sd = torch.load(pre_model, map_location='cpu')['model']
++        res = self.swin_rgb.load_state_dict(sd, strict=False)
++        # [repro] strict=False hides name mismatches; print them so a silent random-init backbone is visible
++        print('Swin-B pretrained: {} tensors in file, {} model keys missing, {} file keys unused'.format(
++            len(sd), len(res.missing_keys), len(res.unexpected_keys)))
++        print('  missing (first 10):', res.missing_keys[:10])
++        print('  unused  (first 10):', res.unexpected_keys[:10])
+         print(f"RGB SwinTransformer loading pre_model ${pre_model}")
+-        self.swin_depth.load_state_dict(torch.load(pre_model)['model'], strict=False)
++        self.swin_depth.load_state_dict(sd, strict=False)
+         print(f"Depth SwinTransformer loading pre_model ${pre_model}")
+diff --git a/model/SwinT.py b/model/SwinT.py
+index f7332e7..ea23fc1 100644
+--- a/model/SwinT.py
++++ b/model/SwinT.py
+@@ -9,7 +9,7 @@ import numpy as np
+ import torch.nn.functional as F
+ import math
+ import os
+-import onnx
++# import onnx  # [repro] unused and missing from requirements.txt
+ 
+ SEED = 42
+ torch.manual_seed(SEED)   
+diff --git a/mutual_stage_picsgen.py b/mutual_stage_picsgen.py
+index 2e7aed4..c2b4407 100644
+--- a/mutual_stage_picsgen.py
++++ b/mutual_stage_picsgen.py
+@@ -17,13 +17,13 @@ from data import test_dataset
+ 
+ import pydensecrf.densecrf as dcrf
+ 
+-os.environ['CUDA_VISIBLE_DEVICES'] = '6,4'
++# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=6,4
+ parser = argparse.ArgumentParser()
+ parser.add_argument('--testsize', type=int, default=384, help='testing size')
+ parser.add_argument('--general_stage', action='store_true', help='general stage without consistency training')
+ parser.add_argument('--second_round', action='store_true', help='second-round model')
+ parser.add_argument('--data_dir', default='./dataset', help='path where to save testing data')
+-parser.add_argument('--model_path', default='./models/teacher_scribble_30.pth', help='path where to save trained model')
++parser.add_argument('--model_path', default='./checkpoints/NESS_general_35.pth', help='path where to save trained model')
+ parser.add_argument('--save_dir', default='./dataset/train_data', help='path where to save predicted maps')
+ opt = parser.parse_args()
+ 
+@@ -35,9 +35,9 @@ torch.backends.cudnn.deterministic = True
+ torch.backends.cudnn.benchmark = False     
+ 
+ model = NESS_Net(channel=32, general_stage=opt.general_stage or opt.second_round)
+-device = torch.device("cuda:0")
+-model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
+-model.load_state_dict(torch.load(opt.model_path))
++device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
++model = nn.DataParallel(model, device_ids=list(range(torch.cuda.device_count()))).to(device)
++model.load_state_dict(torch.load(opt.model_path, map_location=device))
+ model.eval()
+ 
+ save_path = os.path.join(opt.save_dir, 'gt_refinement')
+diff --git a/test.py b/test.py
+index c743e02..3fcd5a4 100644
+--- a/test.py
++++ b/test.py
+@@ -9,7 +9,10 @@ import time
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+-import pydensecrf.densecrf as dcrf
++try:
++    import pydensecrf.densecrf as dcrf  # [repro] only used by commented-out CRF code
++except ImportError:
++    dcrf = None
+ from model.NESS_Net import NESS_Net
+ 
+ from data import test_dataset
+@@ -21,8 +24,9 @@ torch.cuda.manual_seed_all(SEED)
+ torch.backends.cudnn.deterministic = True  
+ torch.backends.cudnn.benchmark = False     
+ 
+-os.environ['CUDA_VISIBLE_DEVICES'] = '1,2'
++# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=1,2
+ parser = argparse.ArgumentParser()
++parser.add_argument('--datasets', nargs='*', default=None, help='[repro] test sets; default = every folder in test_data/img')
+ parser.add_argument('--testsize', type=int, default=384, help='testing size')
+ parser.add_argument('--general_stage', action='store_true', help='general stage without consistency training')
+ parser.add_argument('--data_dir', default='./dataset', help='path where to save testing data')
+@@ -31,9 +35,9 @@ parser.add_argument('--save_dir', default='./results', help='path where to save
+ opt = parser.parse_args()
+ 
+ model = NESS_Net(channel=32, general_stage=opt.general_stage)
+-device = torch.device("cuda:0")
+-model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
+-model.load_state_dict(torch.load(opt.model_path))
++device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
++model = nn.DataParallel(model, device_ids=list(range(torch.cuda.device_count()))).to(device)
++model.load_state_dict(torch.load(opt.model_path, map_location=device))
+ model.eval()
+ 
+ def crf_refine(img, annos):      #use crf to refine predict pic
+@@ -76,7 +80,8 @@ def crf_refine(img, annos):      #use crf to refine predict pic
+     res = res.reshape(img.shape[:2])  # the same size with the input pic
+     return res.astype('uint8')
+ 
+-test_datasets = ['LFSD', 'NJU2K_Test']
++test_datasets = opt.datasets or sorted(os.listdir(os.path.join(opt.data_dir, 'test_data', 'img')))  # [repro] was ['LFSD', 'NJU2K_Test']
++print('testing on', test_datasets)
+ 
+ for dataset in test_datasets:
+     save_path = os.path.join(opt.save_dir, dataset)
+diff --git a/train.py b/train.py
+index 26e1794..016f6f8 100644
+--- a/train.py
++++ b/train.py
+@@ -4,7 +4,7 @@ from datetime import datetime
+ import numpy as np
+ import random
+ from collections import OrderedDict
+-os.environ["CUDA_VISIBLE_DEVICES"] = '2,4'
++# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=2,4 (authors' server); set it in the shell if needed
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+@@ -49,8 +49,11 @@ parser.add_argument('--mom_coef', type=float, default=0.999, help='momentum coef
+ parser.add_argument('--data_dir', default='./dataset', help='path where to save training data')
+ parser.add_argument('--output_dir', default='./checkpoints', help='path where to save trained models')
+ parser.add_argument('--vis_dir', default='./vis', help='path where to save visualizations, empty for no saving')
+-parser.add_argument('--general_model', default='./checkpoints/NESS_general_30.pth', help='path where to save warm-up model')
++parser.add_argument('--general_model', default='./checkpoints/NESS_general_35.pth', help='path where to save warm-up model')
+ parser.add_argument('--gpu_id', default='all', help='gpus used to train')
++parser.add_argument('--refine_epoch', type=int, default=30, help='[repro] refinement-stage epochs (paper: 30)')
++parser.add_argument('--num_workers', type=int, default=12, help='[repro] DataLoader workers (upstream hard-coded 12); use about the number of CPU cores')
++parser.add_argument('--resume', default='', help='[repro] path to a *_last.pth checkpoint to continue an interrupted run')
+ parser.add_argument('--load', type=str, default='swin_base_patch4_window12_384_22k.pth', help='pth used to train')
+ 
+ opt = parser.parse_args()
+@@ -59,7 +62,9 @@ opt = parser.parse_args()
+ CE = torch.nn.BCELoss()
+ smooth_loss = smooth_loss.smoothness_loss(size_average=True)
+ SSIM = ssim_loss.SSIM()
+-device = torch.device("cuda:0")
++device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
++GPU_IDS = list(range(torch.cuda.device_count()))  # [repro] was [0, 1]
++print("GPUs used:", GPU_IDS)
+ 
+ def structure_loss(pred, mask, weight=None):
+     def generate_smoothed_gt(gts):
+@@ -249,18 +254,18 @@ def main():
+         if (opt.load is not None):
+             model.load_pre(opt.load)
+             print('load model from ', opt.load)
+-        model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
++        model = nn.DataParallel(model, device_ids=GPU_IDS).to(device)
+         teacher_model = None
+     else:
+         model = NESS_Net(channel=32, general_stage=False)
+-        model = nn.DataParallel(model, device_ids=[0, 1]).to(device)
+-        model.load_state_dict(torch.load(opt.general_model))
++        model = nn.DataParallel(model, device_ids=GPU_IDS).to(device)
++        model.load_state_dict(torch.load(opt.general_model, map_location=device))
+         teacher_model = NESS_Net(channel=32)
+         
+         if opt.keep_teacher:
+-            teacher_model = nn.DataParallel(teacher_model, device_ids=[0, 1])
+-            teacher_model = teacher_model.cuda(device=torch.device("cuda:0"))
+-            teacher_model.load_state_dict(torch.load(opt.general_model))
++            teacher_model = nn.DataParallel(teacher_model, device_ids=GPU_IDS)
++            teacher_model = teacher_model.to(device)
++            teacher_model.load_state_dict(torch.load(opt.general_model, map_location=device))
+             for teacher_param in teacher_model.parameters():
+                 teacher_param.detach_()
+ 
+@@ -273,7 +278,7 @@ def main():
+             os.path.join(opt.data_dir, 'train_data', 'gt'), os.path.join(opt.data_dir, 'train_data', 'mask'),
+             os.path.join(opt.data_dir, 'train_data', 'gray'), os.path.join(opt.data_dir, 'train_data', 'rgb-lab'),
+             os.path.join(opt.data_dir, 'train_data', 'depth-lab'), batchsize=opt.batchsize, 
+-            trainsize=opt.trainsize, general_stage=opt.general_stage
++            trainsize=opt.trainsize, general_stage=opt.general_stage, num_workers=opt.num_workers
+         )
+     else:
+         train_loader = get_loader(
+@@ -281,21 +286,38 @@ def main():
+             os.path.join(opt.data_dir, 'train_data', 'gt_refinement'), os.path.join(opt.data_dir, 'train_data', 'mask'),
+             os.path.join(opt.data_dir, 'train_data', 'gray'), os.path.join(opt.data_dir, 'train_data', 'rgb-lab'),
+             os.path.join(opt.data_dir, 'train_data', 'depth-lab'), batchsize=opt.batchsize, 
+-            trainsize=opt.trainsize, general_stage=opt.general_stage
++            trainsize=opt.trainsize, general_stage=opt.general_stage, num_workers=opt.num_workers
+         )
+-        opt.epoch = 30
++        opt.epoch = opt.refine_epoch  # [repro] was hard-coded 30 (paper value, still the default)
+         
+     if not opt.general_stage and not opt.keep_teacher:
+-        teacher_model = nn.DataParallel(teacher_model, device_ids=[0, 1])
+-        teacher_model = teacher_model.cuda(device=torch.device("cuda:0"))
++        teacher_model = nn.DataParallel(teacher_model, device_ids=GPU_IDS)
++        teacher_model = teacher_model.to(device)
+         
+-    for epoch in range(1, opt.epoch + 1):
++    # [repro] resume support: cloud GPU sessions (Kaggle/Colab/AutoDL) can stop mid-run
++    start_epoch = 1
++    if opt.resume:
++        ckpt = torch.load(opt.resume, map_location=device)
++        model.load_state_dict(ckpt['model'])
++        optimizer.load_state_dict(ckpt['optimizer'])
++        if teacher_model is not None and ckpt.get('teacher') is not None:
++            teacher_model.load_state_dict(ckpt['teacher'])
++        start_epoch = ckpt['epoch'] + 1
++        print('resumed from {} (finished epoch {})'.format(opt.resume, ckpt['epoch']))
++    last_path = os.path.join(opt.output_dir, 'NESS_{}_last.pth'.format('general' if opt.general_stage else 'refinement'))
++
++    for epoch in range(start_epoch, opt.epoch + 1):
+         adjust_lr(optimizer, opt.lr, epoch, opt.decay_rate, opt.decay_epoch)
+         if not opt.keep_teacher and teacher_model is not None:
+-            teacher_model.load_state_dict(torch.load(opt.general_model))
++            teacher_model.load_state_dict(torch.load(opt.general_model, map_location=device))
+             for teacher_param in teacher_model.parameters():
+                 teacher_param.detach_()
+         train(train_loader, model, teacher_model, optimizer, epoch)
++        os.makedirs(opt.output_dir, exist_ok=True)
++        torch.save({'epoch': epoch, 'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
++                    'teacher': teacher_model.state_dict() if teacher_model is not None else None},
++                   last_path + '.tmp')
++        os.replace(last_path + '.tmp', last_path)  # [repro] write-then-rename so a kill mid-save can't corrupt it
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/utils.py b/utils.py
+index 7736c2b..a340b89 100644
+--- a/utils.py
++++ b/utils.py
+@@ -2,7 +2,7 @@ import os
+ import cv2
+ import numpy as np
+ 
+-os.environ["CUDA_VISIBLE_DEVICES"] = '2,4'
++# [repro] removed hard-coded CUDA_VISIBLE_DEVICES; set it in the shell if needed
+ 
+ import torch
+ import torch.nn as nn
+@@ -10,7 +10,7 @@ import torch.nn.functional as F
+ from torch.autograd import Variable
+ 
+ 
+-device = torch.device("cuda:0")
++device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback
+ 
+ fx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]).astype(np.float32)
+ fy = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]]).astype(np.float32)
