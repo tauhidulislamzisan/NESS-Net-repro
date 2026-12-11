@@ -15,7 +15,7 @@ set -euo pipefail
 
 CK=./checkpoints
 GEN_EPOCH=${GEN_EPOCH:-35}   # paper: 35 (must be a multiple of 5: checkpoints are saved every 5 epochs)
-REF_EPOCH=${REF_EPOCH:-30}   # paper: 30
+REF_EPOCH=${REF_EPOCH:-30}   # paper: 30 (also a multiple of 5)
 TRAIN_ARGS=${TRAIN_ARGS:-}   # extra train.py flags, e.g. "--batchsize 4"; leave empty to match the paper
 SWIN=swin_base_patch4_window12_384_22k.pth
 mkdir -p "$CK"
