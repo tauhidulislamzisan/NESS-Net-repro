@@ -12,6 +12,22 @@ from torch.autograd import Variable
 
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback
 
+
+class _NoGPUWrap(nn.Module):
+    """[repro] Stand-in for DataParallel when no GPU is visible; keeps the same 'module.' key prefix."""
+    def __init__(self, module):
+        super().__init__()
+        self.module = module
+
+    def forward(self, *args, **kwargs):
+        return self.module(*args, **kwargs)
+
+
+def wrap_parallel(model, gpu_ids=None):
+    """[repro] DataParallel over every visible GPU; CPU-only smoke tests get a wrapper with the same keys."""
+    gpu_ids = list(range(torch.cuda.device_count())) if gpu_ids is None else gpu_ids
+    return nn.DataParallel(model, device_ids=gpu_ids) if gpu_ids else _NoGPUWrap(model)
+
 fx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]).astype(np.float32)
 fy = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]]).astype(np.float32)
 fx = np.reshape(fx, (1, 1, 3, 3))

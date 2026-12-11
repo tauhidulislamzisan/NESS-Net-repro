@@ -16,6 +16,7 @@ except ImportError:
 from model.NESS_Net import NESS_Net
 
 from data import test_dataset
+from utils import wrap_parallel
 
 SEED = 42
 torch.manual_seed(SEED)   
@@ -36,7 +37,7 @@ opt = parser.parse_args()
 
 model = NESS_Net(channel=32, general_stage=opt.general_stage)
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
-model = nn.DataParallel(model, device_ids=list(range(torch.cuda.device_count()))).to(device)
+model = wrap_parallel(model).to(device)  # [repro] was DataParallel(device_ids=[...])
 model.load_state_dict(torch.load(opt.model_path, map_location=device))
 model.eval()
 
@@ -109,4 +110,5 @@ for dataset in test_datasets:
         # img = np.round(img).astype(np.uint8)
         # res = crf_refine(img, res)
         
-        cv2.imwrite(os.path.join(save_path, name), res)
+        if not cv2.imwrite(os.path.join(save_path, name), res):  # [repro] cv2 fails silently otherwise
+            raise IOError('could not write ' + os.path.join(save_path, name))

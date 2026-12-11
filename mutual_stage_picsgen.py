@@ -14,6 +14,7 @@ import torch.nn.functional as F
 from model.NESS_Net import NESS_Net
 
 from data import test_dataset
+from utils import wrap_parallel
 
 import pydensecrf.densecrf as dcrf
 
@@ -36,7 +37,7 @@ torch.backends.cudnn.benchmark = False
 
 model = NESS_Net(channel=32, general_stage=opt.general_stage or opt.second_round)
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")  # [repro] CPU fallback for smoke tests
-model = nn.DataParallel(model, device_ids=list(range(torch.cuda.device_count()))).to(device)
+model = wrap_parallel(model).to(device)  # [repro] was DataParallel(device_ids=[...])
 model.load_state_dict(torch.load(opt.model_path, map_location=device))
 model.eval()
 
@@ -109,4 +110,5 @@ for i in tqdm(range(test_loader.size)):
 
     res = crf_refine(img, res)
     
-    cv2.imwrite(os.path.join(save_path, name), res)
+    if not cv2.imwrite(os.path.join(save_path, name), res):  # [repro] cv2 fails silently otherwise
+        raise IOError('could not write ' + os.path.join(save_path, name))

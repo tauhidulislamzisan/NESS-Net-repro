@@ -276,7 +276,7 @@ class test_dataset:
         depth = self.resize_transform(depth)
         depth = self.to_tensor_transform(depth).unsqueeze(0)
 
-        name = self.images[self.index].split('/')[-1]
+        name = os.path.basename(self.images[self.index])  # [repro] was split('/')[-1], which breaks on Windows paths
         if name.endswith('.jpg'):
             name = name.split('.jpg')[0] + '.png'
         self.index += 1

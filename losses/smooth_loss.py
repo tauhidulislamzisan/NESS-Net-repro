@@ -1,6 +1,7 @@
 import os
 
-os.environ["CUDA_VISIBLE_DEVICES"] = '2,4'
+# [repro] removed hard-coded CUDA_VISIBLE_DEVICES=2,4 (authors' server). Importing this loss
+# overrode the shell setting, so on a 1-2 GPU machine CUDA could see no GPU at all.
 
 import torch
 import torch.nn.functional as F

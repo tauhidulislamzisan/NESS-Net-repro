@@ -14,7 +14,7 @@ from model.NESS_Net import NESS_Net
 
 from data import get_loader
 
-from utils import clip_gradient, adjust_lr, label_edge_prediction, visualize_prediction
+from utils import wrap_parallel, clip_gradient, adjust_lr, label_edge_prediction, visualize_prediction
 from losses import smooth_loss, ssim_loss
 import torch.backends.cudnn as cudnn
 import warnings
@@ -254,16 +254,16 @@ def main():
         if (opt.load is not None):
             model.load_pre(opt.load)
             print('load model from ', opt.load)
-        model = nn.DataParallel(model, device_ids=GPU_IDS).to(device)
+        model = wrap_parallel(model, GPU_IDS).to(device)
         teacher_model = None
     else:
         model = NESS_Net(channel=32, general_stage=False)
-        model = nn.DataParallel(model, device_ids=GPU_IDS).to(device)
+        model = wrap_parallel(model, GPU_IDS).to(device)
         model.load_state_dict(torch.load(opt.general_model, map_location=device))
         teacher_model = NESS_Net(channel=32)
         
         if opt.keep_teacher:
-            teacher_model = nn.DataParallel(teacher_model, device_ids=GPU_IDS)
+            teacher_model = wrap_parallel(teacher_model, GPU_IDS)
             teacher_model = teacher_model.to(device)
             teacher_model.load_state_dict(torch.load(opt.general_model, map_location=device))
             for teacher_param in teacher_model.parameters():
@@ -291,7 +291,7 @@ def main():
         opt.epoch = opt.refine_epoch  # [repro] was hard-coded 30 (paper value, still the default)
         
     if not opt.general_stage and not opt.keep_teacher:
-        teacher_model = nn.DataParallel(teacher_model, device_ids=GPU_IDS)
+        teacher_model = wrap_parallel(teacher_model, GPU_IDS)
         teacher_model = teacher_model.to(device)
         
     # [repro] resume support: cloud GPU sessions (Kaggle/Colab/AutoDL) can stop mid-run
