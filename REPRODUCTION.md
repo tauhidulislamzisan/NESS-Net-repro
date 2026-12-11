@@ -12,8 +12,8 @@ One commit, "Make upstream code run on 1-2 GPU machines". It changes no model co
 
 | Change | Why |
 |---|---|
-| Removed hard-coded `CUDA_VISIBLE_DEVICES` in train.py, utils.py, test.py, mutual_stage_picsgen.py | They name GPUs on the authors' server |
-| `DataParallel` uses every visible GPU instead of `[0, 1]` | Works with 1 or 2 GPUs |
+| Removed hard-coded `CUDA_VISIBLE_DEVICES` in train.py, utils.py, test.py, mutual_stage_picsgen.py and losses/smooth_loss.py | They name GPUs on the authors' server. The one in smooth_loss.py is set on import, so it overrode the shell setting in train.py |
+| `DataParallel` uses every visible GPU instead of `[0, 1]` (`utils.wrap_parallel`) | Works with 1 or 2 GPUs; on a machine with no GPU it uses a plain wrapper with the same `module.` keys |
 | `--resume`, plus a `NESS_*_last.pth` checkpoint (model, optimizer, teacher) every epoch | Upstream can't resume after an interruption |
 | `--refine_epoch` (default 30), `--num_workers` (default 12) | Were hard-coded; defaults unchanged |
 | test.py and eval/main.py run every dataset folder | Upstream only tested LFSD and NJU2K |
